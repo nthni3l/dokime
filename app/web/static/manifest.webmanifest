@@ -1,0 +1,14 @@
+{
+  "name": "Dokimē",
+  "short_name": "Dokimē",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#150b0e",
+  "theme_color": "#150b0e",
+  "icons": [
+    { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/static/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/static/favicon.png", "sizes": "64x64", "type": "image/png" }
+  ]
+}

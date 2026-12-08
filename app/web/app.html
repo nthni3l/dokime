@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#efdfda">
+<script>
+/* Theme before first paint: paper, evening, or auto (follows the device). */
+window.dokimeTheme = { apply() {
+  var p = "auto"; try { p = localStorage.getItem("dokime-theme") || "auto"; } catch (e) {}
+  var dark = p === "evening" || (p === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "evening" : "paper";
+  var m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = dark ? "#1b0f13" : "#efdfda";
+} };
+dokimeTheme.apply();
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function () { dokimeTheme.apply(); });
+</script>
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>Dokimē</title>
+<link rel="icon" href="/static/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/static/base.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<a class="skip" href="#view">Skip to content</a>
+<div class="shell">
+  <aside class="rail" aria-label="Main">
+    <a class="ticket sm rail-ticket" href="/" data-link aria-label="Dokimē, all tickets">
+      <span class="ticket-paper"></span>
+      <span class="ticket-face"><img src="/static/ticket-face.webp" alt="" width="1000" height="661"></span>
+      <span class="ticket-stub" aria-hidden="true">Admit one</span>
+    </a>
+    <a class="btn primary new-btn" href="/new" data-link data-tech-or-all aria-keyshortcuts="n">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New ticket<kbd class="kbd" aria-hidden="true">N</kbd></a>
+    <nav class="nav" id="nav"></nav>
+    <div class="rail-foot" id="me"></div>
+  </aside>
+
+  <header class="topbar">
+    <a class="brand" href="/" data-link aria-label="Dokimē, all tickets"><img class="on-paper" src="/static/mark-ink.png" alt="" width="27" height="28"><img class="on-evening" src="/static/mark.png" alt="" width="27" height="28"><img class="wordmark on-paper" src="/static/wordmark-ink.png" alt="" width="75" height="14"><img class="wordmark on-evening" src="/static/wordmark.png" alt="" width="75" height="14"></a>
+    <span class="top-title" id="top-title"></span>
+    <button class="btn icon ghost" type="button" id="top-search" aria-label="Search tickets">
+      <svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    </button>
+  </header>
+
+  <main id="view" tabindex="-1"></main>
+
+  <nav class="tabbar" id="tabbar" aria-label="Main"></nav>
+</div>
+
+<dialog class="sheet" id="sheet" aria-labelledby="sheet-title">
+  <form method="dialog" class="sheet-inner" id="sheet-form">
+    <div class="sheet-grip" aria-hidden="true"></div>
+    <header class="sheet-head">
+      <h2 id="sheet-title"></h2>
+      <button class="btn icon ghost" value="cancel" formnovalidate aria-label="Close">
+        <svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </header>
+    <div class="sheet-body" id="sheet-body"></div>
+  </form>
+</dialog>
+
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

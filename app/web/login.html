@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f4e8e4">
+<meta name="robots" content="noindex">
+<title>Sign in · Dokimē</title>
+<script>
+/* Same theme as the app: paper, evening, or auto (follows the device). */
+(function () {
+  var p = "auto"; try { p = localStorage.getItem("dokime-theme") || "auto"; } catch (e) {}
+  var dark = p === "evening" || (p === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "evening" : "paper";
+  document.querySelector('meta[name="theme-color"]').content = dark ? "#150b0e" : "#f4e8e4";
+})();
+</script>
+<link rel="icon" href="/static/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/static/base.css">
+<style>
+  /* The sign-in is a page of the same ledger: the logo ticket laid on a sheet of paper. */
+  body { display: grid; grid-template-rows: 1fr auto 1fr; justify-items: center; padding: 24px 16px; padding-bottom: max(24px, env(safe-area-inset-bottom)); }
+  .card {
+    grid-row: 2; width: min(100%, 26rem); margin-top: 56px; padding: 40px 36px 30px; border-radius: var(--r-lg);
+    background: var(--card); border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(var(--ink-rgb), .06), 0 24px 60px rgba(var(--ink-rgb), .1);
+    animation: rise .45s var(--ease-enter) both;
+  }
+  [data-theme="evening"] .card { box-shadow: var(--shadow); }
+  @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+  .card > .ticket { margin: -78px auto 28px; }
+  [data-theme="paper"] .card > .ticket { filter: drop-shadow(0 12px 20px rgba(var(--ink-rgb), .2)) drop-shadow(0 2px 4px rgba(var(--ink-rgb), .12)); }
+  h1 { margin: 0 0 6px; text-align: center; font: 400 34px/1.15 var(--display); letter-spacing: -0.01em; }
+  .sub { margin: 0 0 28px; text-align: center; color: var(--muted); font-size: 15px; text-wrap: balance; }
+  .stack { display: grid; gap: 12px; }
+  .sso img { width: 26px; height: 26px; padding: 4px; border-radius: 6px; background: #fff7fb; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+  .sso[aria-disabled] { opacity: .5; pointer-events: none; }
+  .divider { display: flex; align-items: center; gap: 12px; color: var(--faint); font-size: 13px; margin: 10px 0 2px; }
+  .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+  .dev { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .note { margin: 24px 0 0; padding-top: 16px; border-top: 1px dashed var(--line-2); text-align: center; color: var(--faint); font-size: 14px; }
+  footer { grid-row: 3; align-self: end; padding-top: 24px; color: var(--faint); font: 400 13px/1 var(--display); letter-spacing: .14em; text-transform: uppercase; }
+  @media (max-width: 30rem) { .card { padding: 34px 22px 26px; } .card > .ticket { margin-top: -64px; } }
+</style>
+</head>
+<body>
+<main class="card" aria-labelledby="title">
+  <div class="ticket" role="img" aria-label="Dokimē">
+    <div class="ticket-paper"></div>
+    <div class="ticket-face"><img src="/static/ticket-face.webp" alt="" width="1000" height="661"></div>
+    <div class="ticket-stub" aria-hidden="true">Admit one <b>Nº 0001</b></div>
+  </div>
+  <h1 id="title">Sign in</h1>
+  <p class="sub">Tickets, notes, files and reminders in one place.</p>
+
+  <div class="stack">
+    <div class="alert bad" id="error" role="alert" hidden>
+      <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
+      <span id="error-text"></span>
+    </div>
+    <a class="btn primary lg sso" id="sso" href="/auth/login">
+      <img src="/static/authentik.svg" alt="" width="20" height="20">
+      <span>Continue with Authentik</span>
+    </a>
+    <div id="dev" hidden>
+      <div class="divider">Local testing</div>
+      <div class="dev">
+        <button class="btn" type="button" data-role="technician">Dev technician</button>
+        <button class="btn" type="button" data-role="customer">Dev customer</button>
+      </div>
+    </div>
+  </div>
+  <p class="note">Access is managed in Authentik.</p>
+</main>
+<footer>Dokimē · self-hosted</footer>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+  const next = params.get("next");
+  if (next && next.startsWith("/") && !next.startsWith("//")) $("sso").href = "/auth/login?next=" + encodeURIComponent(next);
+  if (params.get("error")) { $("error-text").textContent = params.get("error"); $("error").hidden = false; }
+  $("sso").addEventListener("click", () => {
+    $("sso").classList.add("busy");
+    $("sso").querySelector("span").textContent = "Opening Authentik…";
+  });
+  fetch("/api/auth-info").then(r => r.json()).then(info => {
+    if (!info.sso) { $("sso").setAttribute("aria-disabled", "true"); $("sso").removeAttribute("href"); }
+    if (!info.dev) return;
+    $("dev").hidden = false;
+    document.querySelectorAll("[data-role]").forEach(b => b.addEventListener("click", async () => {
+      const r = await fetch("/auth/dev", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ role: b.dataset.role }) });
+      if (r.ok) location.href = next || "/";
+    }));
+  }).catch(() => {});
+})();
+</script>
+</body>
+</html>

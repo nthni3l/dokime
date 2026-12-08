@@ -1,0 +1,7 @@
+data-dev/
+.venv/
+__pycache__/
+*.pyc
+deploy/docket.tar.gz
+.impeccable/
+assets/
