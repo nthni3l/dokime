@@ -74,7 +74,23 @@ def conn() -> sqlite3.Connection:
             _conn.execute("pragma journal_mode=wal")
             _conn.execute("pragma foreign_keys=on")
             _conn.executescript(SCHEMA)
+            _migrate(_conn)
         return _conn
+
+
+# Columns added after the first release. Each is added once, to databases that lack it.
+MIGRATIONS = [
+    ("users", "password_hash", "text"),                       # local accounts only
+    ("users", "must_change", "integer not null default 0"),   # ask for a new password at the next sign-in
+    ("users", "disabled", "integer not null default 0"),      # can't sign in; history is kept
+]
+
+
+def _migrate(c: sqlite3.Connection) -> None:
+    for table, col, decl in MIGRATIONS:
+        have = {r[1] for r in c.execute(f"pragma table_info({table})")}
+        if col not in have:
+            c.execute(f"alter table {table} add column {col} {decl}")
 
 
 def q(sql: str, args: tuple | list = ()) -> list[dict]:

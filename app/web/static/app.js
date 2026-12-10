@@ -47,6 +47,10 @@
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
     filter: '<path d="M3 5h18M6 12h12M10 19h4"/>',
     mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/>',
+    users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+    key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/>',
+    copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+    power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
   };
   const ic = (n, cls = "i") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[n] || P.dot}</svg>`;
 
@@ -902,6 +906,7 @@
     const test = (k, l) => `<div class="btn-row test-row"><button class="btn sm" type="button" data-test="${k}">${l}</button><span class="test-out" data-out="${k}"></span></div>`;
     view.innerHTML = `<div class="page-head"><div><h1>Settings</h1><p class="muted">Dokimē ${esc(version)} · signed in as ${esc(me.name || me.username)}</p></div>
       <button class="btn" type="button" id="signout">${ic("out")}Sign out</button></div>
+      <div class="settings people-wrap" id="people"></div>
       <form class="settings" id="sf" novalidate>
         <section class="panel"><div class="panel-head"><div><h2>Appearance</h2><p>Paper in daylight, evening for a dark room, or auto to follow this device. Changes straight away, on this device only.</p></div></div><div class="panel-body">${themeSeg("set-theme")}</div></section>
         <section class="panel"><div class="panel-head"><div><h2>General</h2><p>The public address is used in reminder links and Obsidian notes.</p></div></div><div class="panel-body">
@@ -937,6 +942,7 @@
       </form>`;
     bindThemeSeg($("#set-theme"));
     $("#signout").onclick = logout;
+    drawPeople().catch(fail);
     const showVm = () => { const m = $("#s-vm").value;
       $$("[data-vm]").forEach((el) => el.hidden = el.dataset.vm !== m); $$("[data-vm-any]").forEach((el) => el.hidden = m === "none"); };
     $("#s-vm").onchange = showVm; showVm();
@@ -994,6 +1000,125 @@
         out.className = "test-out " + (r.ok ? "ok" : "bad"); out.textContent = r.detail; loadPulse();
       } catch (x) { out.className = "test-out bad"; out.textContent = x.message; }
       b.disabled = false;
+    });
+  }
+
+  // ---- people: built-in accounts, and everyone who has signed in with Authentik ----
+  const initialsOf = (p) => (p.name || p.username).split(/[\s._-]+/).filter(Boolean).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+  const roleSeg = (name, val) => `<div class="seg" role="radiogroup" aria-label="Role">${[["technician", "Technician"], ["customer", "Customer"]].map(([v, l]) =>
+    `<label><input type="radio" name="${name}" value="${v}" ${v === val ? "checked" : ""}><span>${l}</span></label>`).join("")}</div>`;
+  const ROLE_HINT = `<p class="fine">Technicians see and do everything. Customers see only their own tickets, and can comment and upload.</p>`;
+
+  function showSecret(heading, who, pw) {
+    delete sheet.dataset.dirty;
+    openSheet(heading, `<p>Give ${esc(who)} this password. It's shown only once, and they'll be asked to choose their own when they sign in.</p>
+      <div class="secret"><code id="pw">${esc(pw)}</code><button class="btn sm" type="button" id="cp">${ic("copy")}Copy</button></div>
+      <div class="btn-row"><button class="btn primary" type="button" id="done">Done</button></div>`, (b) => {
+      b.querySelector("#cp").onclick = async () => { try { await navigator.clipboard.writeText(pw); toast("Password copied"); } catch { toast("Select it and copy it by hand", true); } };
+      b.querySelector("#done").onclick = closeSheet;
+    });
+  }
+
+  async function drawPeople() {
+    const box = $("#people");
+    if (!box) return;
+    const { users, local, sso, min_length } = await api("/api/users");
+    const meta = (p) => [p.role === "technician" ? "Technician" : "Customer",
+      p.kind === "local" ? "Dokimē account" : p.kind === "sso" ? "Authentik" : "Dev login",
+      p.disabled ? "Switched off" : p.must_change ? "New password needed" : p.last_seen ? "Seen " + ago(p.last_seen) : "Not signed in yet"].join(" · ");
+    const row = (p) => `<li class="person ${p.disabled ? "off" : ""}" data-id="${p.id}">
+      <span class="avatar" aria-hidden="true">${esc(initialsOf(p))}</span>
+      <div class="p-who"><b>${esc(p.name || p.username)}</b>${p.id === me.id ? ' <span class="faint">(you)</span>' : ""}
+        <div class="meta"><span class="uname">${esc(p.username)}</span> · ${esc(meta(p))}</div></div>
+      <div class="acts">${p.kind === "local" ? `<button class="btn sm" type="button" data-act="edit">${ic("edit")}Edit</button>` : ""}
+        ${p.kind === "local" && p.id !== me.id ? `<button class="btn sm" type="button" data-act="reset">${ic("key")}Reset password</button>` : ""}
+        ${p.id !== me.id ? `<button class="btn sm ${p.disabled ? "" : "ghost"}" type="button" data-act="power">${ic("power")}${p.disabled ? "Switch on" : "Switch off"}</button>` : ""}</div></li>`;
+    const lead = local && sso ? "People sign in with Authentik or with a Dokimē account made here."
+      : local ? "Make an account for each person who needs to sign in. Authentik isn't set up, so these are the only accounts."
+      : "Everyone signs in with Authentik. Make a Dokimē account for someone without one; signing in with a username and password then turns on.";
+    box.innerHTML = `<section class="panel"><div class="panel-head"><div><h2>${ic("users")}People <span class="faint">${users.length}</span></h2><p>${lead}</p></div>
+        <button class="btn sm" type="button" id="add-person">${ic("plus")}Add person</button></div>
+        <div class="panel-body"><ul class="people">${users.map(row).join("")}</ul></div></section>
+      ${me.kind === "local" ? `<section class="panel"><div class="panel-head"><div><h2>${ic("key")}Your password</h2><p>Changing it signs you out on your other devices.</p></div></div>
+        <form class="panel-body" id="my-pw" novalidate><div class="row3">
+          <div class="field"><label for="mp-cur">Current password</label><input class="input" id="mp-cur" type="password" autocomplete="current-password"></div>
+          <div class="field"><label for="mp-new">New password</label><input class="input" id="mp-new" type="password" autocomplete="new-password" aria-describedby="mp-hint"></div>
+          <div class="field"><label for="mp-new2">New password again</label><input class="input" id="mp-new2" type="password" autocomplete="new-password"></div></div>
+          <div class="btn-row"><span class="fine" id="mp-hint">At least ${min_length} characters.</span><button class="btn" type="submit">${ic("check")}Change password</button></div></form></section>` : ""}`;
+
+    const find = (id) => users.find((u) => u.id === id);
+    $("#add-person").onclick = () => addPerson(min_length);
+    $$(".person [data-act]", box).forEach((b) => b.onclick = async () => {
+      const p = find(+b.closest(".person").dataset.id);
+      try {
+        if (b.dataset.act === "edit") return editPerson(p);
+        if (b.dataset.act === "reset") {
+          const r = await api(`/api/users/${p.id}`, { method: "PATCH", json: { reset_password: true } });
+          showSecret("New temporary password", p.name || p.username, r.password);
+        } else {
+          await api(`/api/users/${p.id}`, { method: "PATCH", json: { disabled: !p.disabled } });
+          toast(p.disabled ? `${p.name || p.username} can sign in again` : `${p.name || p.username} is switched off and signed out`);
+        }
+        drawPeople().catch(fail);
+      } catch (x) { fail(x); }
+    });
+    const f = $("#my-pw");
+    if (f) f.onsubmit = async (e) => {
+      e.preventDefault();
+      if ($("#mp-new").value !== $("#mp-new2").value) return toast("The two new passwords don't match.", true);
+      try {
+        await api("/api/me/password", { method: "POST", json: { current: $("#mp-cur").value, new: $("#mp-new").value } });
+        f.reset(); toast("Password changed");
+      } catch (x) { fail(x); }
+    };
+  }
+
+  function addPerson(minLength) {
+    openSheet("Add person", `<div id="ap" class="stack">
+      <div class="row2"><div class="field"><label for="ap-u">Username</label><input class="input" id="ap-u" autocapitalize="none" spellcheck="false" autocomplete="off" placeholder="sam.carter" autofocus></div>
+        <div class="field"><label for="ap-n">Name</label><input class="input" id="ap-n" autocomplete="off" placeholder="Sam Carter"></div></div>
+      <div class="field"><label for="ap-e">Email <span class="faint">(optional)</span></label><input class="input" id="ap-e" type="email" autocomplete="off"></div>
+      <div class="field"><span class="label">Role</span>${roleSeg("ap-r", "customer")}${ROLE_HINT}</div>
+      <div class="field"><label for="ap-p">Password <span class="faint">(optional)</span></label><input class="input" id="ap-p" type="password" autocomplete="new-password" aria-describedby="ap-ph">
+        <span class="fine" id="ap-ph">Leave it empty and Dokimē makes a temporary one for you to pass on. At least ${minLength} characters.</span></div>
+      <label class="check"><input type="checkbox" id="ap-mc" checked> Ask them to choose their own password when they first sign in</label>
+      <div class="btn-row"><button class="btn primary" type="button" data-go>${ic("plus")}Add person</button></div></div>`, (b) => {
+      onSubmitKeys(b, async () => {
+        const body = { username: b.querySelector("#ap-u").value, name: b.querySelector("#ap-n").value, email: b.querySelector("#ap-e").value,
+          role: b.querySelector('[name="ap-r"]:checked').value, password: b.querySelector("#ap-p").value, must_change: b.querySelector("#ap-mc").checked };
+        try {
+          const r = await api("/api/users", { method: "POST", json: body });
+          const who = r.user.name || r.user.username;
+          if (r.password) showSecret(`${who} can sign in`, `${who} (username ${r.user.username})`, r.password);
+          else { closeSheet(); toast(`${who} can sign in as ${r.user.username}`); }
+          drawPeople().catch(fail);
+        } catch (x) { fail(x); }
+      });
+    });
+  }
+  // Sheets live inside the dialog's own form, so a sheet can't hold a <form>: the button and Enter do the submitting.
+  function onSubmitKeys(box, run) {
+    const go = box.querySelector("[data-go]");
+    const fire = async () => { if (go.disabled) return; go.disabled = true; try { await run(); } finally { go.disabled = false; } };
+    go.onclick = fire;
+    box.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches("input:not([type=checkbox]):not([type=radio])")) { e.preventDefault(); fire(); } });
+  }
+
+  function editPerson(p) {
+    openSheet(`Edit ${p.name || p.username}`, `<div id="ep" class="stack">
+      <div class="field"><label for="ep-n">Name</label><input class="input" id="ep-n" value="${esc(p.name)}" autofocus></div>
+      <div class="field"><label for="ep-e">Email</label><input class="input" id="ep-e" type="email" value="${esc(p.email)}"></div>
+      <div class="field"><span class="label">Role</span>${roleSeg("ep-r", p.role)}${ROLE_HINT}</div>
+      <p class="fine">Username: ${esc(p.username)}. Usernames can't be changed.</p>
+      <div class="btn-row"><button class="btn primary" type="button" data-go>${ic("check")}Save</button></div></div>`, (b) => {
+      onSubmitKeys(b, async () => {
+        try {
+          await api(`/api/users/${p.id}`, { method: "PATCH", json: { name: b.querySelector("#ep-n").value, email: b.querySelector("#ep-e").value, role: b.querySelector('[name="ep-r"]:checked').value } });
+          closeSheet(); toast("Saved");
+          if (p.id === me.id) { me = await api("/api/me"); chrome("settings"); }
+          drawPeople().catch(fail);
+        } catch (x) { fail(x); }
+      });
     });
   }
 

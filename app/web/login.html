@@ -39,6 +39,11 @@
   .divider { display: flex; align-items: center; gap: 12px; color: var(--faint); font-size: 13px; margin: 10px 0 2px; }
   .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
   .dev { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  #local { display: grid; gap: 14px; }
+  #local .btn.primary { margin-top: 4px; }
+  .fine { font-size: 13px; color: var(--faint); }
+  .linkish { justify-self: center; border: 0; background: none; padding: 6px; color: var(--muted); font: inherit; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+  .linkish:hover { color: var(--text); }
   .note { margin: 24px 0 0; padding-top: 16px; border-top: 1px dashed var(--line-2); text-align: center; color: var(--faint); font-size: 14px; }
   footer { grid-row: 3; align-self: end; padding-top: 24px; color: var(--faint); font: 400 13px/1 var(--display); letter-spacing: .14em; text-transform: uppercase; }
   @media (max-width: 30rem) { .card { padding: 34px 22px 26px; } .card > .ticket { margin-top: -64px; } }
@@ -52,13 +57,27 @@
     <div class="ticket-stub" aria-hidden="true">Admit one <b>Nº 0001</b></div>
   </div>
   <h1 id="title">Sign in</h1>
-  <p class="sub">Tickets, notes, files and reminders in one place.</p>
+  <p class="sub" id="sub">Tickets, notes, files and reminders in one place.</p>
 
   <div class="stack">
     <div class="alert bad" id="error" role="alert" hidden>
       <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
       <span id="error-text"></span>
     </div>
+    <form id="local" hidden novalidate>
+      <div class="field"><label for="u">Username</label>
+        <input class="input" id="u" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
+      <div class="field" id="cur-f"><label for="p" id="p-label">Password</label>
+        <input class="input" id="p" name="password" type="password" autocomplete="current-password" required></div>
+      <div class="field" id="new-f" hidden><label for="n1">New password</label>
+        <input class="input" id="n1" type="password" autocomplete="new-password" minlength="8" aria-describedby="n-hint">
+        <span class="fine" id="n-hint">At least 8 characters.</span></div>
+      <div class="field" id="new2-f" hidden><label for="n2">New password again</label>
+        <input class="input" id="n2" type="password" autocomplete="new-password"></div>
+      <button class="btn primary lg" type="submit" id="go">Sign in</button>
+      <button class="linkish" type="button" id="leave" hidden>Sign out instead</button>
+    </form>
+    <div class="divider" id="or" hidden>or</div>
     <a class="btn primary lg sso" id="sso" href="/auth/login">
       <img src="/static/authentik.svg" alt="" width="20" height="20">
       <span>Continue with Authentik</span>
@@ -71,7 +90,7 @@
       </div>
     </div>
   </div>
-  <p class="note">Access is managed in Authentik.</p>
+  <p class="note" id="note">Access is managed in Authentik.</p>
 </main>
 <footer>Dokimē · self-hosted</footer>
 
@@ -79,20 +98,65 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const params = new URLSearchParams(location.search);
-  const next = params.get("next");
-  if (next && next.startsWith("/") && !next.startsWith("//")) $("sso").href = "/auth/login?next=" + encodeURIComponent(next);
-  if (params.get("error")) { $("error-text").textContent = params.get("error"); $("error").hidden = false; }
+  const raw = params.get("next");
+  const next = raw && raw.startsWith("/") && !raw.startsWith("//") ? raw : "/";
+  if (next !== "/") $("sso").href = "/auth/login?next=" + encodeURIComponent(next);
+  const showError = (msg) => { $("error-text").textContent = msg; $("error").hidden = !msg; };
+  if (params.get("error")) showError(params.get("error"));
   $("sso").addEventListener("click", () => {
     $("sso").classList.add("busy");
     $("sso").querySelector("span").textContent = "Opening Authentik…";
   });
+  const post = (url, body) => fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-docket": "1" }, body: JSON.stringify(body) })
+    .then(async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.detail || "Something went wrong. Try again."); return d; });
+
+  // Step two of a first sign-in: a temporary or default password has to be replaced before going on.
+  let changing = false, known = "";
+  function askForNewPassword(current) {
+    changing = true; known = current || "";
+    $("title").textContent = "Choose a new password";
+    $("sub").textContent = "This account still has its first password. Pick your own to carry on.";
+    $("local").hidden = false; $("or").hidden = true; $("sso").hidden = true; $("dev").hidden = true;
+    $("u").closest(".field").hidden = true;
+    $("cur-f").hidden = !!known; $("p-label").textContent = "Current password";
+    $("new-f").hidden = $("new2-f").hidden = false;
+    $("go").textContent = "Save and continue"; $("leave").hidden = false;
+    $("note").hidden = true;
+    (known ? $("n1") : $("p")).focus();
+  }
+  $("leave").addEventListener("click", () => fetch("/api/logout", { method: "POST", headers: { "x-docket": "1" } }).finally(() => location.href = "/login"));
+
+  $("local").addEventListener("submit", async (e) => {
+    e.preventDefault(); showError("");
+    const go = $("go"); go.disabled = true;
+    try {
+      if (!changing) {
+        if (!$("u").value.trim() || !$("p").value) throw new Error("Enter your username and password.");
+        const r = await post("/auth/local", { username: $("u").value, password: $("p").value });
+        if (r.must_change) { askForNewPassword($("p").value); return; }
+        location.href = next; return;
+      }
+      if ($("n1").value !== $("n2").value) throw new Error("The two new passwords don't match.");
+      await post("/api/me/password", { current: known || $("p").value, new: $("n1").value });
+      location.href = next;
+    } catch (x) { showError(x.message); }
+    finally { go.disabled = false; }
+  });
+
   fetch("/api/auth-info").then(r => r.json()).then(info => {
+    if (params.get("change")) { askForNewPassword(""); return; }
+    $("local").hidden = !info.local;
+    $("sso").hidden = !info.sso && info.local;
     if (!info.sso) { $("sso").setAttribute("aria-disabled", "true"); $("sso").removeAttribute("href"); }
+    if (info.local && info.sso) { $("or").hidden = false; $("sso").classList.remove("primary"); }
+    $("note").textContent = info.local && info.sso ? "Use your Authentik account, or a Dokimē account a technician made for you."
+      : info.local ? "No account yet? Ask a technician to make you one." : "Access is managed in Authentik.";
+    if (info.local) $("u").focus();
     if (!info.dev) return;
     $("dev").hidden = false;
     document.querySelectorAll("[data-role]").forEach(b => b.addEventListener("click", async () => {
       const r = await fetch("/auth/dev", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ role: b.dataset.role }) });
-      if (r.ok) location.href = next || "/";
+      if (r.ok) location.href = next;
     }));
   }).catch(() => {});
 })();

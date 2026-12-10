@@ -5,9 +5,14 @@ ticket, add notes, upload or link files, set reminders that reach you on Discord
 running summary of each ticket, optionally written into an Obsidian vault.
 
 - **Stack:** Python (FastAPI) + SQLite, plain HTML/CSS/JS with no build step. One process, about 60 MB of RAM.
-- **Sign-in:** any OpenID Connect provider that sends a `groups` claim (written against Authentik).
-  Group membership decides the role: technicians can do everything; customers only see their own tickets.
-  Anyone in neither group is refused.
+- **Sign-in, two ways:**
+  - **Built-in accounts:** works out of the box. Sign in as `admin` / `admin` and you're asked for a new
+    password straight away, then add people under **Settings → People**.
+  - **Authentik (optional):** or any OpenID Connect provider that sends a `groups` claim. Group membership
+    decides the role.
+  - **Both together:** you can use both at once, for example Authentik for your household and built-in
+    accounts for the odd person without one.
+  - **Roles:** technicians can do everything; customers only see their own tickets.
 - **Files without duplicates:** uploads are stored once by SHA-256, and "Link existing file" points at a
   file in a mounted folder or a WebDAV share instead of copying it.
 - **Reminders:** once or repeating (daily, weekdays, weekly, monthly), to a Discord webhook and/or SMTP email.
@@ -23,12 +28,14 @@ No data ships with the app: a fresh install starts empty, and every integration 
 ## Requirements
 
 - A Debian 12 or 13 machine (LXC container or VM) with about 512 MB of RAM and 2 GB of disk, plus room for your uploads.
-- An OpenID Connect provider. The steps below use [Authentik](https://goauthentik.io).
+- Optional: an OpenID Connect provider for single sign-on. The steps below use [Authentik](https://goauthentik.io).
 - A reverse proxy with HTTPS in front of it (Nginx Proxy Manager, Caddy, Traefik, plain nginx…).
 
 ## Deploy
 
-### 1. Create the sign-in app in Authentik
+### 1. Optional: create the sign-in app in Authentik
+
+Skip this step to use built-in accounts only.
 
 1. **Groups:** create `Dokime Technicians` and `Dokime Customers`, and add yourself to `Dokime Technicians`.
 2. **Provider:** create an *OAuth2/OpenID Provider*:
@@ -66,7 +73,18 @@ bash proxmox-create-ct.sh <ctid> <ip>/24 <gateway> [storage] [bridge]
 
 ### 3. Configure
 
-Edit `/etc/docket/docket.env` (created by the installer, readable only by root and the service):
+Edit `/etc/docket/docket.env` (created by the installer, readable only by root and the service).
+
+**Built-in accounts only:**
+
+```ini
+DOCKET_PUBLIC_URL=https://tickets.example.com
+# Optional: pick the first account's name and password instead of admin / admin.
+DOCKET_ADMIN_USER=admin
+DOCKET_ADMIN_PASSWORD=
+```
+
+**With Authentik:**
 
 ```ini
 DOCKET_PUBLIC_URL=https://tickets.example.com
@@ -76,6 +94,11 @@ DOCKET_OIDC_CLIENT_SECRET=...
 DOCKET_TECH_GROUPS=Dokime Technicians
 DOCKET_CUSTOMER_GROUPS=Dokime Customers
 ```
+
+**`DOCKET_LOCAL_LOGIN`** decides whether the username and password form is shown:
+- **`auto` (default):** on when Authentik isn't set up, or once a technician has made a built-in account.
+- **`on`:** always shown.
+- **`off`:** Authentik only.
 
 Then `systemctl restart docket`. Check it with `curl http://127.0.0.1:8420/health`.
 
@@ -87,7 +110,23 @@ Proxy `https://tickets.example.com` to `http://<server-ip>:8420`. Allow uploads 
 
 ### 5. First sign-in and settings
 
-Open the address, choose **Continue with Authentik**, and sign in. In **Settings** you can add:
+Open the address and sign in:
+
+- **Built-in accounts:** sign in as `admin` / `admin` (or the `DOCKET_ADMIN_*` values you set). If you used
+  the default password, Dokimē asks for a new one before anything else. Do this straight after installing,
+  before the address is reachable by anyone else.
+- **Authentik:** choose **Continue with Authentik**.
+
+In **Settings** you can manage:
+
+- **People:** add accounts for people without Authentik.
+  - **New accounts:** pick a role. Leave the password empty and Dokimē makes a temporary one for you to pass
+    on; they choose their own when they first sign in.
+  - **Existing accounts:** reset a password, or switch an account off. Switching off signs them out and keeps
+    their history.
+  - **Authentik accounts:** they show up here after their first sign-in. Their roles come from Authentik
+    groups.
+- **Your password:** for built-in accounts.
 
 - **Discord:** a channel webhook URL (Channel settings → Integrations → Webhooks).
 - **Email:** any SMTP server.
@@ -105,6 +144,27 @@ cd /root/dokime && git pull && bash deploy/install.sh
 
 Your data and `docket.env` are kept; the previous code stays in `/opt/docket/app.previous`.
 
+## Locked out?
+
+**Another technician:** a technician can reset anyone's password under **Settings → People**.
+
+**No technician left:** if you're the only one, stop the service and make a fresh admin with a password you
+choose:
+
+```sh
+systemctl stop docket
+cd /opt/docket && runuser -u docket -- env DOCKET_DATA=/var/lib/docket venv/bin/python - <<'PY'
+from app import accounts, db
+db.x("update users set password_hash=?, must_change=1, disabled=0 where sub='local:admin'",
+     (accounts.hash_password("a temporary password"),))
+PY
+systemctl start docket
+```
+
+Then sign in as `admin` with that password and you'll be asked for a new one.
+
+**Wrong passwords:** after 5 wrong passwords for one username or from one address, sign-in waits 15 minutes.
+
 ## Back up
 
 Everything lives in `/var/lib/docket`: the database `docket.db` and uploads under `files/`.
@@ -118,12 +178,14 @@ python -m venv .venv
 DOCKET_DATA=data-dev DOCKET_PORT=8421 DOCKET_DEV_LOGIN=1 .venv/bin/python -m app.main
 ```
 
+Without Authentik settings, the first start makes the `admin` / `admin` account.
 `DOCKET_DEV_LOGIN=1` adds "Dev technician" and "Dev customer" buttons to the sign-in page. They only
 answer requests from 127.0.0.1. Never set it on a real server.
 
 ## Layout
 
-- `app/main.py`: routes, sign-in, permissions. `app/db.py`: schema and settings. `app/files.py`: uploads,
+- `app/main.py`: routes, sign-in, people, permissions. `app/accounts.py`: password hashing (scrypt) and the
+  wrong-password limit. `app/db.py`: schema, migrations and settings. `app/files.py`: uploads,
   file locations, WebDAV. `app/notify.py`: Discord/email and the reminder loop. `app/summary.py`: summaries.
   `app/vault.py`: Obsidian notes and the sync loop.
 - `app/web/`: `login.html`, `app.html`, and `static/` (`app.js`, `app.css`, `base.css`, fonts, icons).

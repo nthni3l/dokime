@@ -432,3 +432,27 @@ textarea.input { min-height: 120px; resize: vertical; line-height: 1.5; font-fam
   .chip { min-height: 44px; }
   .ev-note header .acts .btn, .ritem .acts .btn { width: 44px; min-height: 44px; }
 }
+
+/* People (Settings): built-in accounts and Authentik sign-ins */
+.people-wrap { margin-bottom: 18px; }
+.people { list-style: none; margin: 0; padding: 0; }
+.person { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
+.person:first-child { border-top: 0; padding-top: 4px; }
+.person .p-who b { font-weight: 500; }
+.person .meta { margin-top: 2px; font-size: 14px; color: var(--muted); }
+.person .uname { font-variant-numeric: tabular-nums; }
+.person.off .avatar { background: var(--faint); }
+.person.off .p-who { color: var(--muted); }
+.person .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+#my-pw .row3 { grid-template-columns: 1fr 1fr 1fr; }
+#my-pw .btn-row { align-items: center; justify-content: space-between; }
+#sheet-body .stack { display: grid; gap: 16px; }
+.check { display: flex; gap: 10px; align-items: center; font-size: 15px; cursor: pointer; }
+.check input { width: 18px; height: 18px; accent-color: var(--accent); }
+.secret { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0 4px; padding: 14px 16px; border: 1px dashed var(--line-2); border-radius: var(--r-sm); background: var(--card); }
+.secret code { font: 500 19px/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .04em; user-select: all; }
+@media (max-width: 640px) {
+  .person { grid-template-columns: auto 1fr; }
+  .person .acts { grid-column: 1 / -1; justify-content: flex-start; }
+  #my-pw .row3 { grid-template-columns: 1fr; }
+}

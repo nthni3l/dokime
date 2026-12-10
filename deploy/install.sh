@@ -24,7 +24,8 @@ fi
 
 if [ ! -f /etc/docket/docket.env ]; then
   cp "$SRC/deploy/docket.env.example" /etc/docket/docket.env
-  echo "==> Created /etc/docket/docket.env. Fill in the Authentik values, then: systemctl restart docket"
+  echo "==> Created /etc/docket/docket.env. Set DOCKET_PUBLIC_URL (and Authentik, if you use it), then: systemctl restart docket"
+  echo "==> Without Authentik, sign in as admin / admin: you will be asked for a new password straight away."
 fi
 chown root:docket /etc/docket/docket.env && chmod 640 /etc/docket/docket.env
 

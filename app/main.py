@@ -1,4 +1,4 @@
-"""Dokimē: a personal ticket log with Authentik sign-in, files, reminders and Obsidian summaries."""
+"""Dokimē: a personal ticket log with Authentik or built-in sign-in, files, reminders and Obsidian summaries."""
 from __future__ import annotations
 
 import asyncio
@@ -19,9 +19,9 @@ from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import db, files, notify, summary, vault
+from . import accounts, db, files, notify, summary, vault
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 WEB = Path(__file__).parent / "web"
 COOKIE = "docket_session"
 SESSION_DAYS = 30
@@ -33,6 +33,10 @@ PUBLIC_URL = os.environ.get("DOCKET_PUBLIC_URL", "").rstrip("/")
 TECH_GROUPS = {g.strip() for g in os.environ.get("DOCKET_TECH_GROUPS", "Dokime Technicians").split(",") if g.strip()}
 CUSTOMER_GROUPS = {g.strip() for g in os.environ.get("DOCKET_CUSTOMER_GROUPS", "Dokime Customers").split(",") if g.strip()}
 DEV_LOGIN = os.environ.get("DOCKET_DEV_LOGIN") == "1"
+# Built-in accounts: "auto" (on when Authentik isn't set up, or once a local account exists), "on" or "off".
+LOCAL_LOGIN = os.environ.get("DOCKET_LOCAL_LOGIN", "auto").strip().lower()
+ADMIN_USER = accounts.clean_username(os.environ.get("DOCKET_ADMIN_USER", "admin")) or "admin"
+ADMIN_PASSWORD = os.environ.get("DOCKET_ADMIN_PASSWORD", "")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("docket")
@@ -43,6 +47,7 @@ async def lifespan(app: FastAPI):
     db.conn()
     if PUBLIC_URL and not db.settings().get("public_url"):
         db.save_settings({"public_url": PUBLIC_URL})
+    ensure_admin()
     tasks = [asyncio.create_task(notify.loop()), asyncio.create_task(vault.loop())]
     yield
     for t in tasks:
@@ -76,7 +81,7 @@ def current_user(request: Request) -> dict | None:
     if not tok:
         return None
     row = db.one("select u.*, s.expires from sessions s join users u on u.id=s.user_id where s.token=?", (_hash(tok),))
-    if not row or row["expires"] < time.time():
+    if not row or row["expires"] < time.time() or row["disabled"]:
         return None
     return row
 
@@ -99,6 +104,8 @@ def require_user(request: Request) -> dict:
         raise HTTPException(401, "Sign in first")
     if request.method not in ("GET", "HEAD") and request.headers.get("x-docket") != "1":
         raise HTTPException(403, "Missing request header")
+    if user["must_change"] and request.url.path not in ("/api/me", "/api/me/password"):
+        raise HTTPException(403, "Choose a new password first.")
     return user
 
 
@@ -110,6 +117,46 @@ def require_tech(user=Depends(require_user)) -> dict:
 
 def is_tech(user: dict) -> bool:
     return user["role"] == "technician"
+
+
+# ---- built-in accounts -------------------------------------------------------------------
+
+def sso_enabled() -> bool:
+    return bool(ISSUER and CLIENT_ID)
+
+
+def local_wanted() -> bool:
+    """Built-in sign-in is meant to be on from the start: switched on, or no Authentik to use instead."""
+    return LOCAL_LOGIN in ("1", "on", "true", "yes") or (LOCAL_LOGIN == "auto" and not sso_enabled())
+
+
+def local_enabled() -> bool:
+    if LOCAL_LOGIN in ("0", "off", "false", "no"):
+        return False
+    return local_wanted() or bool(db.one("select 1 from users where sub like 'local:%' and disabled=0"))
+
+
+def kind_of(user: dict) -> str:
+    sub = user["sub"]
+    return "local" if sub.startswith("local:") else "dev" if sub.startswith("dev-") else "sso"
+
+
+def ensure_admin() -> None:
+    """With built-in sign-in and nobody to run the place yet, make the default admin account.
+    Its password is DOCKET_ADMIN_PASSWORD, or "admin" with a new one asked for at the first sign-in."""
+    if not local_wanted() or db.one("select 1 from users where role='technician' and sub not like 'dev-%'"):
+        return
+    pw = ADMIN_PASSWORD or "admin"
+    db.x("insert into users(sub,username,name,email,role,created,password_hash,must_change) values(?,?,?,?,?,?,?,?)",
+         ("local:" + ADMIN_USER, ADMIN_USER, "Administrator", "", "technician", time.time(),
+          accounts.hash_password(pw), 0 if ADMIN_PASSWORD else 1))
+    log.warning("Created the default account '%s'%s.", ADMIN_USER,
+                "" if ADMIN_PASSWORD else " with password 'admin': sign in and choose a new password")
+
+
+def _client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or request.headers.get("x-real-ip", "")
+    return fwd or (request.client.host if request.client else "")
 
 
 # ---- Authentik (OIDC) -------------------------------------------------------------------
@@ -200,6 +247,8 @@ async def auth_callback(request: Request, code: str = "", state: str = "", error
         return _login_error("Your account isn't in a Dokimē group yet. Ask for access in Authentik.")
     uid = upsert_user(u["sub"], u.get("preferred_username") or u.get("nickname") or u["sub"],
                       u.get("name", ""), u.get("email", ""), role)
+    if db.one("select disabled from users where id=?", (uid,))["disabled"]:
+        return _login_error("Your Dokimē access is switched off. Ask a technician.")
     resp = RedirectResponse(p["next"], status_code=303)
     new_session(resp, request, uid)
     return resp
@@ -216,6 +265,33 @@ async def auth_dev(request: Request):
     uid = upsert_user(f"dev-{role}", f"dev.{role}", f"Dev {role.title()}", "", role)
     resp = JSONResponse({"ok": True})
     new_session(resp, request, uid)
+    return resp
+
+
+@app.post("/auth/local", include_in_schema=False)
+async def auth_local(request: Request):
+    """Sign in with a built-in Dokimē account."""
+    if not local_enabled():
+        raise HTTPException(404)
+    body = await request.json()
+    name, pw = accounts.clean_username(body.get("username", "")), body.get("password") or ""
+    keys = ("u:" + name, "ip:" + _client_ip(request))
+    wait = accounts.blocked(*keys)
+    if wait:
+        raise HTTPException(429, f"Too many wrong passwords. Try again in {max(1, wait // 60)} minutes.")
+    u = db.one("select * from users where sub=?", ("local:" + name,)) if name else None
+    if not u or not u["password_hash"]:
+        accounts.burn_time(pw)
+        accounts.failed(*keys)
+        raise HTTPException(401, "That username and password don't match.")
+    if not accounts.check_password(pw, u["password_hash"]):
+        accounts.failed(*keys)
+        raise HTTPException(401, "That username and password don't match.")
+    if u["disabled"]:
+        raise HTTPException(403, "This account is switched off. Ask a technician.")
+    accounts.succeeded(*keys)
+    resp = JSONResponse({"ok": True, "must_change": bool(u["must_change"])})
+    new_session(resp, request, u["id"])
     return resp
 
 
@@ -237,7 +313,8 @@ def _page(name: str) -> FileResponse:
 
 @app.get("/login", include_in_schema=False)
 def page_login(request: Request):
-    if current_user(request):
+    user = current_user(request)
+    if user and not user["must_change"]:
         return RedirectResponse("/")
     return _page("login.html")
 
@@ -248,8 +325,11 @@ def page_login(request: Request):
 @app.get("/settings", include_in_schema=False)
 @app.get("/t/{tid}", include_in_schema=False)
 def page_app(request: Request, tid: int | None = None):
-    if not current_user(request):
+    user = current_user(request)
+    if not user:
         return RedirectResponse("/login?next=" + urllib.parse.quote(request.url.path))
+    if user["must_change"]:
+        return RedirectResponse("/login?change=1")
     return _page("app.html")
 
 
@@ -265,12 +345,121 @@ def health():
 
 @app.get("/api/auth-info")
 def auth_info():
-    return {"sso": bool(ISSUER and CLIENT_ID), "dev": DEV_LOGIN}
+    return {"sso": sso_enabled(), "local": local_enabled(), "dev": DEV_LOGIN}
 
 
 @app.get("/api/me")
 def api_me(user=Depends(require_user)):
-    return {k: user[k] for k in ("id", "username", "name", "email", "role")}
+    return {**{k: user[k] for k in ("id", "username", "name", "email", "role")},
+            "kind": kind_of(user), "must_change": bool(user["must_change"])}
+
+
+@app.post("/api/me/password")
+async def api_my_password(request: Request, user=Depends(require_user)):
+    if kind_of(user) != "local":
+        raise HTTPException(422, "Your password is managed in Authentik.")
+    body = await request.json()
+    cur, new = body.get("current") or "", body.get("new") or ""
+    if not accounts.check_password(cur, user["password_hash"]):
+        raise HTTPException(422, "Your current password isn't right.")
+    if new == cur:
+        raise HTTPException(422, "Choose a password different from the current one.")
+    problem = accounts.password_problem(new)
+    if problem:
+        raise HTTPException(422, problem)
+    db.x("update users set password_hash=?, must_change=0 where id=?", (accounts.hash_password(new), user["id"]))
+    tok = request.cookies.get(COOKIE) or ""
+    db.x("delete from sessions where user_id=? and token!=?", (user["id"], _hash(tok)))  # sign out everywhere else
+    return {"ok": True}
+
+
+# ---- people (technicians manage them) -------------------------------------------------
+
+def _person(u: dict) -> dict:
+    return {**{k: u[k] for k in ("id", "username", "name", "email", "role", "created", "last_seen")},
+            "kind": kind_of(u), "disabled": bool(u["disabled"]), "must_change": bool(u["must_change"])}
+
+
+def _other_techs(uid: int) -> int:
+    return db.one("select count(*) n from users where role='technician' and disabled=0 and id!=? and sub not like 'dev-%'", (uid,))["n"]
+
+
+@app.get("/api/users")
+def api_users(user=Depends(require_tech)):
+    rows = db.q("select * from users order by disabled, case role when 'technician' then 0 else 1 end, lower(coalesce(nullif(name,''), username))")
+    return {"users": [_person(u) for u in rows if DEV_LOGIN or kind_of(u) != "dev"],
+            "local": local_enabled(), "sso": sso_enabled(), "min_length": accounts.MIN_LENGTH}
+
+
+@app.post("/api/users")
+async def api_add_user(request: Request, user=Depends(require_tech)):
+    if LOCAL_LOGIN in ("0", "off", "false", "no"):
+        raise HTTPException(422, "Built-in accounts are switched off on this server (DOCKET_LOCAL_LOGIN=off).")
+    body = await request.json()
+    name = accounts.clean_username(body.get("username", ""))
+    if not accounts.USERNAME.match(name):
+        raise HTTPException(422, "Usernames are 2 to 40 characters: letters, numbers, dots, dashes and underscores.")
+    if db.one("select 1 from users where sub=?", ("local:" + name,)):
+        raise HTTPException(409, f"There's already an account called {name}.")
+    role = body.get("role")
+    if role not in ("technician", "customer"):
+        raise HTTPException(422, "Pick technician or customer.")
+    pw = body.get("password") or ""
+    generated = not pw
+    if generated:
+        pw = accounts.temp_password()
+    problem = accounts.password_problem(pw)
+    if problem:
+        raise HTTPException(422, problem)
+    uid = db.x("insert into users(sub,username,name,email,role,created,password_hash,must_change) values(?,?,?,?,?,?,?,?)",
+               ("local:" + name, name, (body.get("name") or "").strip()[:80], (body.get("email") or "").strip()[:120],
+                role, time.time(), accounts.hash_password(pw), 1 if body.get("must_change", True) else 0))
+    return {"user": _person(db.one("select * from users where id=?", (uid,))), "password": pw if generated else None}
+
+
+@app.patch("/api/users/{uid}")
+async def api_edit_user(uid: int, request: Request, user=Depends(require_tech)):
+    u = db.one("select * from users where id=?", (uid,))
+    if not u:
+        raise HTTPException(404, "No such person")
+    body = await request.json()
+    local = kind_of(u) == "local"
+    out, reply = {}, {}
+    if "name" in body or "email" in body:
+        if not local:
+            raise HTTPException(422, "Names and emails for Authentik accounts come from Authentik.")
+        if "name" in body:
+            out["name"] = (body.get("name") or "").strip()[:80]
+        if "email" in body:
+            out["email"] = (body.get("email") or "").strip()[:120]
+    if "role" in body and body["role"] != u["role"]:
+        if not local:
+            raise HTTPException(422, "Roles for Authentik accounts come from their Authentik groups.")
+        if body["role"] not in ("technician", "customer"):
+            raise HTTPException(422, "Pick technician or customer.")
+        if u["role"] == "technician" and not _other_techs(uid):
+            raise HTTPException(422, "Dokimē needs at least one technician, so this one has to stay.")
+        out["role"] = body["role"]
+    if "disabled" in body and bool(body["disabled"]) != bool(u["disabled"]):
+        if uid == user["id"]:
+            raise HTTPException(422, "You can't switch off your own account.")
+        if body["disabled"] and u["role"] == "technician" and not _other_techs(uid):
+            raise HTTPException(422, "Dokimē needs at least one technician, so this one has to stay.")
+        out["disabled"] = 1 if body["disabled"] else 0
+    if body.get("reset_password"):
+        if not local:
+            raise HTTPException(422, "Passwords for Authentik accounts are reset in Authentik.")
+        pw = body.get("password") or accounts.temp_password()
+        problem = accounts.password_problem(pw)
+        if problem:
+            raise HTTPException(422, problem)
+        out["password_hash"], out["must_change"] = accounts.hash_password(pw), 1
+        reply["password"] = pw if not body.get("password") else None
+    if out:
+        db.x(f"update users set {', '.join(k + '=?' for k in out)} where id=?", list(out.values()) + [uid])
+    if out.get("disabled") or "password_hash" in out:
+        db.x("delete from sessions where user_id=?", (uid,))  # sign them out everywhere
+    return {"user": _person(db.one("select * from users where id=?", (uid,))), **reply}
 
 
 @app.get("/api/pulse")
