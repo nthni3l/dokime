@@ -4,6 +4,8 @@ A small, self-hosted ticket log for one person (or a household). Log anything yo
 ticket, add notes, upload or link files, set reminders that reach you on Discord or by email, and keep a
 running summary of each ticket, optionally written into an Obsidian vault.
 
+![The ticket list](docs/screenshots/tickets.webp)
+
 - **Stack:** Python (FastAPI) + SQLite, plain HTML/CSS/JS with no build step. One process, about 60 MB of RAM.
 - **Sign-in, two ways:**
   - **Built-in accounts:** works out of the box. Sign in as `admin` / `admin` and you're asked for a new
@@ -24,6 +26,26 @@ running summary of each ticket, optionally written into an Obsidian vault.
 - **Themes:** "paper" (light) and "evening" (dark), or follow the device.
 
 No data ships with the app: a fresh install starts empty, and every integration is set up from the Settings page.
+
+## Screenshots
+
+The tickets and people below are made up.
+
+| A ticket: summary, details, notes and its timeline | The evening theme |
+|---|---|
+| ![A ticket with notes, a customer comment and a private note](docs/screenshots/ticket.webp) | ![The ticket list in the evening theme](docs/screenshots/tickets-evening.webp) |
+| **Reminders** to Discord or email | **People:** built-in accounts and Authentik sign-ins |
+| ![Upcoming reminders](docs/screenshots/reminders.webp) | ![Settings, People](docs/screenshots/people.webp) |
+| **Sign in** with a built-in account (an Authentik button appears when it's set up) | **What a customer sees:** only their own tickets |
+| ![The sign-in page](docs/screenshots/sign-in.webp) | ![A customer's ticket list](docs/screenshots/customer-view.webp) |
+
+**On a phone:**
+
+<p>
+  <img src="docs/screenshots/mobile-tickets.webp" width="260" alt="Ticket list on a phone">
+  <img src="docs/screenshots/mobile-ticket.webp" width="260" alt="A ticket on a phone, with Note, Status, Remind and Attach">
+  <img src="docs/screenshots/mobile-evening.webp" width="260" alt="A ticket's timeline on a phone in the evening theme">
+</p>
 
 ## Requirements
 

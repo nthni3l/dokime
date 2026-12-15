@@ -5,4 +5,4 @@ __pycache__/
 deploy/docket.tar.gz
 .impeccable/
 assets/
-screenshots/
+/screenshots/
